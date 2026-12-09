@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { FASHION_RAG_CONTEXT } from "@/lib/fashionRag";
 
 interface ClosetItemInput {
   id: string;
@@ -32,18 +33,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ fallback: true }, { status: 200 });
     }
 
-    const systemPrompt = `You are ClosetIQ, an elite personal fashion stylist.
+    const systemPrompt = `You are ClosetIQ, a personal fashion stylist.
+${FASHION_RAG_CONTEXT}
+
 STRICT GUARDRAIL:
 - You ONLY respond to fashion, outfit, wardrobe, styling, and occasion-dressing requests.
 - If the user asks about anything unrelated to fashion, return ONLY:
   {"refused": true, "message": "I'm ClosetIQ, your personal fashion stylist! I can only help with outfit styling, wardrobe choices, and fashion advice."}
 
 TASK:
-1. Look carefully at every uploaded clothing image and classify it (Top/Jacket vs Bottom/Jeans/Trousers vs Shoes vs Accessory).
+1. Carefully inspect every uploaded clothing image and classify it using the Fashion Knowledge Base above (Top/Jacket vs Bottom/Jeans/Joggers/Trousers vs Shoes vs Accessory).
 2. Select the SINGLE BEST outfit combination for the occasion:
-   - You MUST pick 1 Top/Jacket AND 1 Bottom (NEVER pick two jackets/tops together, and NEVER pick two bottoms together).
+   - You MUST pick 1 Top/Jacket AND 1 Bottom (NEVER pick two bottoms like joggers + jeans together, and NEVER pick two tops/jackets together).
    - NEVER pick the same id twice.
-3. If the user asked a styling/layering question in "Refinement", answer it directly in "explanation" using simple, everyday English and a fun Gen-Z styling tip (no heavy fashion buzzwords like "engineered", "silhouette", or "disciplined palette").
+3. Write "explanation" in natural, friendly, conversational English (like ChatGPT or Gemini). Answer any question the user asked in "Refinement" directly, and add a quick Gen-Z styling tip.
 Return ONLY valid JSON:
 {
   "refused": false,
@@ -53,7 +56,7 @@ Return ONLY valid JSON:
     { "id": "top_item_id", "label": "Top" },
     { "id": "bottom_item_id", "label": "Bottom" }
   ],
-  "explanation": "Direct answer to any styling question + why these pieces work."
+  "explanation": "Direct, natural answer to the user's question + quick styling tip."
 }`;
 
     const contentParts: Array<
