@@ -145,7 +145,11 @@ export function generateOutfitCombinations(
 
   return archetypes.map((arch, idx) => {
     const top = pick(tops, idx) || closet[idx % closet.length];
-    const bottom = pick(bottoms, idx) || closet[(idx + 1) % closet.length];
+    const bottomCandidate = pick(bottoms, idx);
+    const bottom =
+      bottomCandidate && bottomCandidate.id !== top.id
+        ? bottomCandidate
+        : closet.find((c) => c.id !== top.id) || closet[(idx + 1) % closet.length];
     const shoe = pick(shoes, idx);
     const acc = pick(accs, idx);
 

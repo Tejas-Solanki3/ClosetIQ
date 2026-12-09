@@ -46,10 +46,14 @@ export default function HomePage() {
   const [shuffleSeed, setShuffleSeed] = useState<number>(0);
   const [refineText, setRefineText] = useState<string>("");
   const [activeRefine, setActiveRefine] = useState<string>("");
+  const [isStyling, setIsStyling] = useState<boolean>(false);
+  const [guardrailMsg, setGuardrailMsg] = useState<string>("");
+  const [outfitCheckImg, setOutfitCheckImg] = useState<string>("");
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [toast, setToast] = useState<string>("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const outfitCheckInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -103,32 +107,105 @@ export default function HomePage() {
     showToast("Added items to your closet");
   };
 
-  const updateCategory = (id: string, category: ClothingCategory) => {
-    setCloset((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, category } : item))
-    );
+  const handleOutfitCheckFile = (files: FileList | null) => {
+    if (!files || !files[0]) return;
+    const file = files[0];
+    if (!file.type.startsWith("image/")) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      if (typeof e.target?.result === "string") {
+        setOutfitCheckImg(e.target.result);
+        showToast("Outfit check photo added to card");
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const removeItem = (id: string) => {
     setCloset((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const handleGenerate = () => {
+  const handleGenerate = async (overrideRefine?: string) => {
     if (closet.length < 2) {
       showToast("Upload at least 2 items or click Load Sample (8)");
       return;
     }
+    setIsStyling(true);
+    setGuardrailMsg("");
+    const refineToUse = typeof overrideRefine === "string" ? overrideRefine : activeRefine;
+
+    try {
+      const res = await fetch("/api/stylist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          closet: closet.map(({ id, name, img }) => ({ id, name, img })),
+          occasion,
+          refineNote: refineToUse,
+        }),
+      });
+      const data = await res.json();
+
+      if (data.refused) {
+        setGuardrailMsg(data.message);
+        showToast("Fashion-only guardrail triggered");
+        setIsStyling(false);
+        return;
+      }
+
+      const rawItems: Array<{ id: string; label: string }> = Array.isArray(data.items)
+        ? data.items
+        : [];
+      const seenIds = new Set<string>();
+      const selectedPieces = rawItems
+        .filter((entry) => {
+          if (!entry?.id || seenIds.has(entry.id)) return false;
+          seenIds.add(entry.id);
+          return true;
+        })
+        .map((entry) => {
+          const found = closet.find((c) => c.id === entry.id);
+          if (!found) return null;
+          return {
+            label: (entry.label as ClothingCategory) || found.category,
+            item: found,
+          };
+        })
+        .filter(Boolean) as Array<{ label: ClothingCategory; item: ClothingItem }>;
+
+      if (!data.fallback && selectedPieces.length >= 2) {
+        const aiOutfit: OutfitLook = {
+          id: 1,
+          title: data.title || "Curated Fit",
+          score: typeof data.score === "number" ? data.score : 97,
+          occasion,
+          pieces: selectedPieces,
+          explanation: data.explanation || "",
+          tags: ["Curated"],
+        };
+        setOutfits([aiOutfit]);
+        setCustomTitle(aiOutfit.title);
+        document.getElementById("results")?.scrollIntoView({ behavior: "smooth" });
+        showToast("Outfit generated");
+        setIsStyling(false);
+        return;
+      }
+    } catch {
+      // Fall back to local engine
+    }
+
     setShuffleSeed((s) => s + 1);
     document.getElementById("results")?.scrollIntoView({ behavior: "smooth" });
     showToast("Generated your best outfit");
+    setIsStyling(false);
   };
 
   const handleRefine = (e: React.FormEvent) => {
     e.preventDefault();
     if (!refineText.trim()) return;
-    setActiveRefine(refineText.trim());
-    setShuffleSeed((s) => s + 1);
-    showToast(`Refined outfits: "${refineText.trim()}"`);
+    const note = refineText.trim();
+    setActiveRefine(note);
+    handleGenerate(note);
   };
 
   const loadImage = (src: string): Promise<HTMLImageElement> =>
@@ -146,53 +223,128 @@ export default function HomePage() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    // Neo-brutalist card background
     ctx.fillStyle = "#F6F3EC";
     ctx.fillRect(0, 0, 1080, 1350);
 
+    // Hard offset shadow (rounded)
+    ctx.fillStyle = "#141413";
+    ctx.beginPath();
+    ctx.roundRect(58, 58, 980, 1250, 36);
+    ctx.fill();
+
+    // Main white neo-brutalist card (rounded)
+    ctx.fillStyle = "#FFFFFF";
+    ctx.beginPath();
+    ctx.roundRect(42, 42, 980, 1250, 36);
+    ctx.fill();
     ctx.strokeStyle = "#141413";
     ctx.lineWidth = 6;
-    ctx.strokeRect(42, 42, 996, 1266);
+    ctx.stroke();
 
+    // Header
     ctx.fillStyle = "#141413";
     ctx.font = "900 30px sans-serif";
-    ctx.fillText("CLOSETIQ // ZINE LOOKBOOK", 88, 120);
+    ctx.fillText("CLOSETIQ // LOOKBOOK", 84, 112);
 
+    // Dynamic-width mustard highlight pill
+    const occasionText = `for "${outfit.occasion}"`;
+    ctx.font = "italic 26px Georgia, serif";
+    const textW = Math.min(ctx.measureText(occasionText).width + 36, 720);
     ctx.fillStyle = "#F2C94C";
-    ctx.fillRect(88, 148, 520, 46);
+    ctx.beginPath();
+    ctx.roundRect(84, 136, textW, 46, 14);
+    ctx.fill();
+    ctx.strokeStyle = "#141413";
+    ctx.lineWidth = 3;
+    ctx.stroke();
     ctx.fillStyle = "#141413";
-    ctx.font = "italic 28px Georgia, serif";
-    ctx.fillText(`for "${outfit.occasion}"`, 104, 180);
+    ctx.fillText(occasionText, 102, 168);
 
     const displayTitle = (customTitle.trim() || outfit.title).toUpperCase();
     ctx.fillStyle = "#141413";
-    ctx.font = "900 58px sans-serif";
-    ctx.fillText(displayTitle, 88, 265);
+    ctx.font = "900 54px sans-serif";
+    ctx.fillText(displayTitle, 84, 248);
 
-    outfit.pieces.forEach((p, idx) => {
-      const y = 325 + idx * 170;
-      ctx.fillStyle = "#FFFFFF";
-      ctx.fillRect(88, y, 904, 140);
+    if (outfitCheckImg) {
+      // Showcase the user's Outfit Check photo
+      ctx.fillStyle = "#141413";
+      ctx.beginPath();
+      ctx.roundRect(96, 298, 896, 860, 28);
+      ctx.fill();
+
+      ctx.fillStyle = "#F6F3EC";
+      ctx.beginPath();
+      ctx.roundRect(84, 286, 896, 860, 28);
+      ctx.fill();
       ctx.strokeStyle = "#141413";
-      ctx.lineWidth = 3;
-      ctx.strokeRect(88, y, 904, 140);
+      ctx.lineWidth = 5;
+      ctx.stroke();
 
-      ctx.fillStyle = "#FF4D2E";
-      ctx.font = "800 20px sans-serif";
-      ctx.fillText(p.label.toUpperCase(), 120, y + 52);
+      try {
+        const checkImg = await loadImage(outfitCheckImg);
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(104, 306, 856, 780, 20);
+        ctx.clip();
+        ctx.drawImage(checkImg, 104, 306, 856, 780);
+        ctx.restore();
+      } catch {
+        // Ignore
+      }
 
       ctx.fillStyle = "#141413";
-      ctx.font = "700 34px sans-serif";
-      ctx.fillText(p.item.name, 120, y + 104);
-    });
+      ctx.font = "800 22px sans-serif";
+      ctx.fillText("OUTFIT CHECK", 104, 1124);
+    } else {
+      // Draw actual clothing item images in rounded neo-brutalist boxes
+      const piecesToDraw = outfit.pieces.slice(0, 4);
+      for (let idx = 0; idx < piecesToDraw.length; idx++) {
+        const p = piecesToDraw[idx];
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const x = 84 + col * 460;
+        const y = 290 + row * 340;
+        const w = 436;
+        const h = 310;
 
-    ctx.fillStyle = "#141413";
-    ctx.font = "500 24px sans-serif";
-    ctx.fillText(outfit.explanation.slice(0, 70) + "...", 88, 1140);
+        // Hard shadow
+        ctx.fillStyle = "#141413";
+        ctx.beginPath();
+        ctx.roundRect(x + 8, y + 8, w, h, 24);
+        ctx.fill();
+
+        // Card box
+        ctx.fillStyle = "#F6F3EC";
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 24);
+        ctx.fill();
+        ctx.strokeStyle = "#141413";
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        try {
+          const pieceImg = await loadImage(p.item.img);
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(x + 16, y + 16, w - 32, 232, 16);
+          ctx.clip();
+          ctx.drawImage(pieceImg, x + 16, y + 16, w - 32, 232);
+          ctx.restore();
+        } catch {
+          // Ignore if image fails
+        }
+
+        ctx.fillStyle = "#FF4D2E";
+        ctx.font = "800 20px sans-serif";
+        ctx.fillText(p.label.toUpperCase(), x + 20, y + 284);
+      }
+    }
 
     try {
       const [camImg, catImg] = await Promise.all([
-        loadImage("/stickers/camera-star.jpg"),
-        loadImage("/stickers/halftone-cat.jpg"),
+        loadImage("/stickers/camera-star.png"),
+        loadImage("/stickers/halftone-cat.png"),
       ]);
       ctx.save();
       ctx.translate(895, 165);
@@ -239,9 +391,9 @@ export default function HomePage() {
         }}
       >
         <img
-          src="/stickers/halftone-cat.jpg"
+          src="/stickers/halftone-cat.png"
           alt="Loading cat"
-          className="w-32 h-32 object-contain rounded-3xl border-4 border-white sticker-shadow mb-4 animate-bounce"
+          className="w-32 h-32 object-contain sticker-shadow mb-4 animate-bounce"
         />
         <div className="flex items-center gap-3 mb-2">
           <SpikyStar className="w-7 h-7 animate-spin-slow" color="#FF4D2E" />
@@ -254,8 +406,8 @@ export default function HomePage() {
         </div>
       </div>
 
-      {/* Glassmorphism Floating Navbar */}
-      <div className="fixed top-5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl">
+      {/* Glassmorphism Navbar (scrolls upward with page) */}
+      <div className="pt-5 px-4 w-full max-w-2xl mx-auto z-30">
         <nav className="bg-white/55 backdrop-blur-2xl text-[#141413] border border-white/75 rounded-full px-3.5 py-2 flex items-center justify-between shadow-[0_8px_32px_rgba(20,20,19,0.08)]">
           <a href="#" className="flex items-center gap-2 pl-2">
             <span className="font-[family-name:var(--font-display)] text-lg tracking-wider">
@@ -282,99 +434,119 @@ export default function HomePage() {
       </div>
 
       {/* Hero Section */}
-      <section className="max-w-6xl mx-auto w-full px-6 pt-28 pb-10 md:pt-36 md:pb-16 relative">
-        <img
-          src="/stickers/camera-star.jpg"
-          alt="Zine camera sticker"
-          className="hidden lg:block w-44 rounded-2xl border-4 border-white sticker-shadow absolute top-20 right-4 rotate-6 animate-float-sticker pointer-events-none select-none"
-        />
-        <img
-          src="/stickers/subway-cat.jpg"
-          alt="Subway cat sticker"
-          className="hidden lg:block w-36 rounded-2xl border-4 border-white sticker-shadow absolute bottom-4 right-52 -rotate-6 pointer-events-none select-none"
-        />
-        <img
-          src="/stickers/nerd-cat.jpg"
-          alt="Nerd cat sticker"
-          className="hidden lg:block w-32 rounded-2xl border-4 border-white sticker-shadow absolute top-24 right-56 -rotate-3 pointer-events-none select-none"
-        />
-        <img
-          src="/stickers/halftone-cat.jpg"
-          alt="Halftone cat sticker"
-          className="hidden lg:block w-32 rounded-2xl border-4 border-white sticker-shadow absolute top-64 right-16 rotate-3 pointer-events-none select-none"
-        />
-        <img
-          src="/stickers/fashion-btn.png"
-          alt="Fashion button sticker"
-          className="hidden lg:block w-36 sticker-shadow absolute bottom-12 right-6 -rotate-3 pointer-events-none select-none"
-        />
+      <section className="max-w-6xl mx-auto w-full px-6 pt-12 pb-10 md:pt-16 md:pb-16">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+          <div className="lg:col-span-7 relative z-10">
+            <div className="inline-flex items-center gap-2 bg-white/75 backdrop-blur-md border border-[#141413] text-[#141413] px-3.5 py-1.5 rounded-full text-xs font-bold uppercase tracking-widest mb-6">
+              <span>No Account • Instant AI Stylist</span>
+            </div>
 
-        <div className="max-w-3xl relative z-10">
-          <div className="inline-flex items-center gap-2 bg-white/75 backdrop-blur-md border border-[#141413] text-[#141413] px-3.5 py-1.5 rounded-full text-xs font-bold uppercase tracking-widest mb-6">
-            <span>No Account • Instant AI Stylist</span>
+            <h1 className="font-[family-name:var(--font-display)] text-5xl sm:text-7xl md:text-8xl leading-[0.92] tracking-tight uppercase text-[#141413]">
+              WEAR WHAT YOU{" "}
+              <span className="inline-block bg-[#F2C94C] px-3 py-0.5 -rotate-1 border-2 border-[#141413]">
+                ALREADY OWN
+              </span>{" "}
+              <span className="font-[family-name:var(--font-serif)] italic lowercase font-normal text-[#FF4D2E]">
+                better.
+              </span>
+            </h1>
+
+            <p className="text-base sm:text-lg text-[#3F3E3B] max-w-xl mt-6 leading-relaxed">
+              Drop photos of your T-shirts, shirts, jeans, trousers, shoes &amp;
+              accessories. Describe your occasion and get a{" "}
+              <span className="font-semibold underline decoration-[#FF4D2E] decoration-2 underline-offset-4">
+                curated outfit
+              </span>{" "}
+              with styling notes.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3 mt-8">
+              <a
+                href="#studio"
+                className="bg-[#141413] text-[#F6F3EC] font-semibold px-6 py-3.5 rounded-full text-sm hover:bg-[#2a2a28] transition-colors"
+              >
+                Upload Your Clothes →
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setCloset(SAMPLE_CLOSET);
+                  setShuffleSeed((s) => s + 1);
+                  document.getElementById("results")?.scrollIntoView({ behavior: "smooth" });
+                  showToast("Loaded sample closet & generated your outfit");
+                }}
+                className="bg-white/80 backdrop-blur-md border-2 border-[#141413] text-[#141413] font-semibold px-6 py-3 rounded-full text-sm hover:bg-[#F2C94C] transition-colors cursor-pointer"
+              >
+                Try Sample Closet
+              </button>
+            </div>
+
+            {/* Mobile-visible playful sticker strip */}
+            <div className="flex lg:hidden items-center gap-3 mt-8 overflow-x-auto pb-2">
+              <img
+                src="/stickers/camera-star.png"
+                alt="Camera sticker"
+                className="w-16 h-16 object-contain sticker-shadow -rotate-3 shrink-0"
+              />
+              <img
+                src="/stickers/subway-cat.png"
+                alt="Subway cat sticker"
+                className="w-16 h-16 object-contain sticker-shadow rotate-3 shrink-0"
+              />
+              <img
+                src="/stickers/nerd-cat.png"
+                alt="Nerd cat sticker"
+                className="w-16 h-16 object-contain sticker-shadow -rotate-2 shrink-0"
+              />
+              <img
+                src="/stickers/halftone-cat.png"
+                alt="Halftone cat sticker"
+                className="w-16 h-16 object-contain sticker-shadow rotate-2 shrink-0"
+              />
+              <img
+                src="/stickers/shy-cat.png"
+                alt="Shy cat sticker"
+                className="w-16 h-16 object-contain sticker-shadow -rotate-3 shrink-0"
+              />
+              <img
+                src="/stickers/blue-flower.png"
+                alt="Blue flower sticker"
+                className="w-16 h-16 object-contain sticker-shadow rotate-3 shrink-0"
+              />
+              <img
+                src="/stickers/diet-coke.png"
+                alt="Diet Coke sticker"
+                className="w-16 h-16 object-contain sticker-shadow -rotate-2 shrink-0"
+              />
+            </div>
           </div>
 
-          <h1 className="font-[family-name:var(--font-display)] text-5xl sm:text-7xl md:text-8xl leading-[0.92] tracking-tight uppercase text-[#141413]">
-            WEAR WHAT YOU{" "}
-            <span className="inline-block bg-[#F2C94C] px-3 py-0.5 -rotate-1 border-2 border-[#141413]">
-              ALREADY OWN
-            </span>{" "}
-            <span className="font-[family-name:var(--font-serif)] italic lowercase font-normal text-[#FF4D2E]">
-              better.
-            </span>
-          </h1>
-
-          <p className="text-base sm:text-lg text-[#3F3E3B] max-w-xl mt-6 leading-relaxed">
-            Drop photos of your T-shirts, shirts, jeans, trousers, shoes &amp;
-            accessories. Describe your occasion and get{" "}
-            <span className="font-semibold underline decoration-[#FF4D2E] decoration-2 underline-offset-4">
-              3 curated outfit combinations
-            </span>{" "}
-            with styling notes.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-3 mt-8">
-            <a
-              href="#studio"
-              className="bg-[#141413] text-[#F6F3EC] font-semibold px-6 py-3.5 rounded-full text-sm hover:bg-[#2a2a28] transition-colors"
-            >
-              Upload Your Clothes →
-            </a>
-            <button
-              type="button"
-              onClick={() => {
-                setCloset(SAMPLE_CLOSET);
-                setShuffleSeed((s) => s + 1);
-                document.getElementById("results")?.scrollIntoView({ behavior: "smooth" });
-                showToast("Loaded sample closet & generated 3 outfits");
-              }}
-              className="bg-white/80 backdrop-blur-md border-2 border-[#141413] text-[#141413] font-semibold px-6 py-3 rounded-full text-sm hover:bg-[#F2C94C] transition-colors cursor-pointer"
-            >
-              Try Sample Closet
-            </button>
-          </div>
-
-          {/* Mobile-visible playful sticker strip */}
-          <div className="flex lg:hidden items-center gap-3 mt-8 overflow-x-auto pb-2">
+          {/* Right: Properly aligned sticker grid */}
+          <div className="hidden lg:grid lg:col-span-5 grid-cols-2 gap-6 items-center justify-items-center">
             <img
-              src="/stickers/camera-star.jpg"
-              alt="Camera sticker"
-              className="w-16 h-16 object-cover rounded-xl border-2 border-white sticker-shadow -rotate-3 shrink-0"
+              src="/stickers/blue-flower.png"
+              alt="Blue flower sticker"
+              className="w-32 h-32 object-contain sticker-shadow -rotate-6 pointer-events-none select-none"
             />
             <img
-              src="/stickers/subway-cat.jpg"
+              src="/stickers/camera-star.png"
+              alt="Zine camera sticker"
+              className="w-40 h-40 object-contain sticker-shadow rotate-6 animate-float-sticker pointer-events-none select-none"
+            />
+            <img
+              src="/stickers/subway-cat.png"
               alt="Subway cat sticker"
-              className="w-16 h-16 object-cover rounded-xl border-2 border-white sticker-shadow rotate-3 shrink-0"
+              className="w-36 h-36 object-contain sticker-shadow -rotate-3 pointer-events-none select-none"
             />
             <img
-              src="/stickers/nerd-cat.jpg"
-              alt="Nerd cat sticker"
-              className="w-16 h-16 object-cover rounded-xl border-2 border-white sticker-shadow -rotate-2 shrink-0"
+              src="/stickers/diet-coke.png"
+              alt="Diet Coke sticker"
+              className="w-28 h-28 object-contain sticker-shadow rotate-6 pointer-events-none select-none"
             />
             <img
-              src="/stickers/halftone-cat.jpg"
-              alt="Halftone cat sticker"
-              className="w-16 h-16 object-cover rounded-xl border-2 border-white sticker-shadow rotate-2 shrink-0"
+              src="/stickers/shy-cat.png"
+              alt="Shy cat sticker"
+              className="w-28 h-28 object-contain sticker-shadow -rotate-6 col-span-2 pointer-events-none select-none"
             />
           </div>
         </div>
@@ -446,9 +618,9 @@ export default function HomePage() {
           {/* Left: Upload & Closet Grid */}
           <div className="lg:col-span-7 bg-white border-2 border-[#141413] rounded-3xl p-6 shadow-[6px_6px_0px_#141413] relative">
             <img
-              src="/stickers/silly-cat.jpg"
+              src="/stickers/silly-cat.png"
               alt="Silly cat sticker"
-              className="w-16 sm:w-20 rounded-xl border-2 border-[#141413] sticker-shadow absolute -top-5 -right-2 sm:-right-4 -rotate-6 pointer-events-none select-none z-10 bg-white"
+              className="w-16 sm:w-20 sticker-shadow absolute -top-5 -right-2 sm:-right-4 -rotate-6 pointer-events-none select-none z-10"
             />
             <div
               onDragOver={(e) => {
@@ -504,34 +676,17 @@ export default function HomePage() {
                   >
                     <img
                       src={item.img}
-                      alt={item.name}
+                      alt="Clothing item"
                       className="w-full aspect-square object-cover"
                     />
                     <button
                       type="button"
                       onClick={() => removeItem(item.id)}
-                      aria-label={`Remove ${item.name}`}
+                      aria-label="Remove item"
                       className="absolute top-2 right-2 w-6 h-6 rounded-full bg-[#141413] text-white text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
                     >
                       ✕
                     </button>
-                    <div className="p-2 flex flex-col gap-1.5 bg-white border-t-2 border-[#141413]">
-                      <span className="text-xs font-semibold truncate" title={item.name}>
-                        {item.name}
-                      </span>
-                      <select
-                        value={item.category}
-                        onChange={(e) =>
-                          updateCategory(item.id, e.target.value as ClothingCategory)
-                        }
-                        className="w-full bg-[#F6F3EC] border border-[#141413]/30 rounded-lg px-2 py-1 text-[11px] font-medium outline-none"
-                      >
-                        <option value="Top">Top</option>
-                        <option value="Bottom">Bottom</option>
-                        <option value="Shoes">Shoes</option>
-                        <option value="Accessory">Accessory</option>
-                      </select>
-                    </div>
                   </div>
                 ))}
               </div>
@@ -541,9 +696,9 @@ export default function HomePage() {
           {/* Right: Occasion Input + Thinking Monkey sticker (visible on mobile & desktop) */}
           <div className="lg:col-span-5 bg-white border-2 border-[#141413] rounded-3xl p-6 shadow-[6px_6px_0px_#141413] flex flex-col justify-between gap-6 relative mt-4 lg:mt-0">
             <img
-              src="/stickers/thinking-monkey.jpg"
+              src="/stickers/thinking-monkey.png"
               alt="Thinking sticker"
-              className="w-16 sm:w-20 rounded-xl border-2 border-[#141413] sticker-shadow absolute -top-5 -right-2 sm:-right-4 rotate-6 pointer-events-none select-none"
+              className="w-16 sm:w-20 sticker-shadow absolute -top-5 -right-2 sm:-right-4 rotate-6 pointer-events-none select-none"
             />
             <div>
               <span className="text-xs font-bold uppercase tracking-widest text-[#FF4D2E]">
@@ -553,12 +708,19 @@ export default function HomePage() {
                 Where Are You Heading?
               </h3>
 
+              <label
+                htmlFor="occasion-input"
+                className="block text-xs font-bold uppercase tracking-wider text-[#52514E] mb-2"
+              >
+                Write your own occasion or vibe (appears on downloaded card)
+              </label>
               <input
+                id="occasion-input"
                 type="text"
                 value={occasion}
                 onChange={(e) => setOccasion(e.target.value)}
-                placeholder="e.g. College day, rooftop date, party..."
-                className="w-full bg-[#F6F3EC] border-2 border-[#141413] rounded-2xl px-4 py-3.5 text-sm font-medium outline-none"
+                placeholder="Type your own occasion, e.g. First date at a jazz bar..."
+                className="w-full bg-[#F6F3EC] border-2 border-[#141413] rounded-2xl px-4 py-3.5 text-sm font-medium outline-none focus:border-[#FF4D2E]"
               />
 
               <div className="flex flex-wrap gap-2 mt-4">
@@ -581,10 +743,11 @@ export default function HomePage() {
 
             <button
               type="button"
-              onClick={handleGenerate}
-              className="w-full bg-[#FF4D2E] text-white border-2 border-[#141413] font-[family-name:var(--font-display)] text-xl uppercase tracking-wider py-4 rounded-2xl hover:bg-[#e64022] transition-colors cursor-pointer shadow-[4px_4px_0px_#141413]"
+              disabled={isStyling}
+              onClick={() => handleGenerate()}
+              className="w-full bg-[#FF4D2E] text-white border-2 border-[#141413] font-[family-name:var(--font-display)] text-xl uppercase tracking-wider py-4 rounded-2xl hover:bg-[#e64022] transition-colors cursor-pointer shadow-[4px_4px_0px_#141413] disabled:opacity-60"
             >
-              Generate Best Outfit →
+              {isStyling ? "Generating outfit..." : "Generate Best Outfit →"}
             </button>
           </div>
         </div>
@@ -620,7 +783,7 @@ export default function HomePage() {
         {/* AI Stylist Refine Bar */}
         <form
           onSubmit={handleRefine}
-          className="flex flex-wrap items-center gap-3 bg-white border-2 border-[#141413] rounded-2xl p-3 mb-8 shadow-[4px_4px_0px_#141413]"
+          className="flex flex-wrap items-center gap-3 bg-white border-2 border-[#141413] rounded-2xl p-3 mb-6 shadow-[4px_4px_0px_#141413]"
         >
           <input
             type="text"
@@ -631,11 +794,18 @@ export default function HomePage() {
           />
           <button
             type="submit"
-            className="bg-[#141413] text-[#F6F3EC] font-bold text-xs uppercase tracking-wider px-5 py-2.5 rounded-xl hover:bg-[#2a2a28] transition-colors cursor-pointer"
+            disabled={isStyling}
+            className="bg-[#141413] text-[#F6F3EC] font-bold text-xs uppercase tracking-wider px-5 py-2.5 rounded-xl hover:bg-[#2a2a28] transition-colors cursor-pointer disabled:opacity-60"
           >
-            Refine Outfits
+            {isStyling ? "Refining..." : "Refine Outfits"}
           </button>
         </form>
+
+        {guardrailMsg && (
+          <div className="bg-[#FCE7F3] border-2 border-[#141413] text-[#141413] rounded-2xl px-5 py-3.5 mb-6 text-sm font-semibold">
+            {guardrailMsg}
+          </div>
+        )}
 
         {/* 3 Outfit Cards */}
         {outfits.length === 0 ? (
@@ -645,7 +815,7 @@ export default function HomePage() {
             </p>
             <p className="text-sm text-[#52514E]">
               Upload at least 2 clothing items above or click{" "}
-              <span className="font-bold text-[#141413]">Try Sample Closet</span> to generate your 3 best outfits.
+              <span className="font-bold text-[#141413]">Try Sample Closet</span> to generate your best outfit.
             </p>
           </div>
         ) : (
@@ -682,22 +852,49 @@ export default function HomePage() {
                       >
                         <img
                           src={piece.item.img}
-                          alt={piece.item.name}
+                          alt={piece.label}
                           className="w-full aspect-square object-cover rounded-xl"
                         />
                         <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF4D2E]">
                           {piece.label}
                         </span>
-                        <span className="text-xs font-semibold truncate">
-                          {piece.item.name}
-                        </span>
                       </div>
                     ))}
                   </div>
 
-                  <p className="text-xs sm:text-sm text-[#52514E] leading-relaxed mt-4">
-                    {outfit.explanation}
-                  </p>
+                  {activeRefine && outfit.explanation && (
+                    <p className="text-xs sm:text-sm text-[#141413] bg-[#F6F3EC] border-2 border-[#141413] rounded-xl p-3 mt-4 leading-relaxed font-medium">
+                      {outfit.explanation}
+                    </p>
+                  )}
+
+                  {/* Outfit Check Selfie Upload */}
+                  <div className="mt-4 pt-4 border-t-2 border-[#141413]/10">
+                    <input
+                      ref={outfitCheckInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="user"
+                      hidden
+                      onChange={(e) => handleOutfitCheckFile(e.target.files)}
+                    />
+                    <div className="flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => outfitCheckInputRef.current?.click()}
+                        className="text-xs font-bold uppercase tracking-wider bg-[#F2C94C] border-2 border-[#141413] px-4 py-2 rounded-xl hover:bg-[#f7d872] transition-colors cursor-pointer"
+                      >
+                        {outfitCheckImg ? "Change Outfit Check Photo" : "Add Outfit Check Photo"}
+                      </button>
+                      {outfitCheckImg && (
+                        <img
+                          src={outfitCheckImg}
+                          alt="Outfit check"
+                          className="w-12 h-12 object-cover rounded-lg border-2 border-[#141413]"
+                        />
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2.5 pt-3 border-t-2 border-[#141413]/10">
