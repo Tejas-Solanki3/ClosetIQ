@@ -207,7 +207,11 @@ Return ONLY valid JSON:
       return NextResponse.json({ error: "Empty response from stylist." }, { status: 502 });
     }
 
-    const cleaned = content.replace(/```json\s*/gi, "").replace(/```\s*/g, "").trim();
+    const cleaned = content
+      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+      .replace(/```json\s*/gi, "")
+      .replace(/```\s*/g, "")
+      .trim();
     const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
     let parsed: {
       refused?: boolean;
@@ -216,14 +220,25 @@ Return ONLY valid JSON:
       title?: string;
       selectedIds?: string[];
       explanation?: string;
-    };
+    } = {};
     try {
       parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
     } catch {
-      return NextResponse.json(
-        { error: "Stylist returned an unexpected format. Please try again." },
-        { status: 502 }
-      );
+      // If model returned plain text instead of JSON, build a valid outfit from closet
+      // and keep the model's text as the explanation so the user never gets a 502.
+      parsed = {
+        refused: false,
+        title: "Curated Fit",
+        classified: closet.map((c) => ({
+          id: c.id,
+          category: normalizeCategory(c.name),
+          subcategory: c.name,
+          colour: "",
+          style: "",
+        })),
+        selectedIds: [],
+        explanation: cleaned.slice(0, 260),
+      };
     }
     if (parsed.refused) {
       return NextResponse.json(parsed, { status: 200 });
