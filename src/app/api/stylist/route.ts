@@ -131,7 +131,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const apiKey = process.env.GROQ_API_KEY;
+    const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) {
       return NextResponse.json({ error: "API key not configured" }, { status: 500 });
     }
@@ -163,28 +163,44 @@ Return ONLY valid JSON:
   "explanation": "Natural, friendly explanation + quick styling tip."
 }`;
 
-    const itemDescriptions = closet
-      .slice(0, 8)
-      .map((item) => `- id: "${item.id}", name: "${item.name}"`)
-      .join("\n");
+    const contentParts: Array<
+      | { type: "text"; text: string }
+      | { type: "image_url"; image_url: { url: string; detail?: "low" } }
+    > = [
+      {
+        type: "text",
+        text: `Occasion: "${occasion}"${
+          previousOutfit ? `\nPrevious outfit: ${JSON.stringify(previousOutfit)}` : ""
+        }${refineNote ? `\nFollow-up / Refinement: "${refineNote}"` : ""}\n\nWardrobe items:`,
+      },
+    ];
 
-    const userMessage = `Occasion: "${occasion}"${
-      previousOutfit ? `\nPrevious outfit: ${JSON.stringify(previousOutfit)}` : ""
-    }${refineNote ? `\nFollow-up / Refinement: "${refineNote}"` : ""}\n\nWardrobe items:\n${itemDescriptions}`;
+    for (const item of closet.slice(0, 8)) {
+      contentParts.push({
+        type: "text",
+        text: `Item id: "${item.id}", filename: "${item.name}"`,
+      });
+      if (item.img && item.img.startsWith("data:image/")) {
+        contentParts.push({
+          type: "image_url",
+          image_url: { url: item.img, detail: "low" },
+        });
+      }
+    }
 
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    const res = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
-        "User-Agent": "ClosetIQ/1.0",
       },
       body: JSON.stringify({
-        model: "openai/gpt-oss-120b",
+        model: "gpt-4o-mini",
         temperature: 0.25,
+        response_format: { type: "json_object" },
         messages: [
           { role: "system", content: systemPrompt },
-          { role: "user", content: userMessage },
+          { role: "user", content: contentParts },
         ],
       }),
     });
