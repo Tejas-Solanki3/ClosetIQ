@@ -86,20 +86,43 @@ export default function HomePage() {
     setTimeout(() => setToast(""), 2600);
   };
 
+  const compressImage = (dataUrl: string, maxDim = 512): Promise<string> =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.round(img.width * scale);
+        const h = Math.round(img.height * scale);
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext("2d");
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(c.toDataURL("image/jpeg", 0.72));
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+
   const handleFiles = (files: FileList | null) => {
     if (!files) return;
     Array.from(files).forEach((file) => {
       if (!file.type.startsWith("image/")) return;
       const reader = new FileReader();
-      reader.onload = (e) => {
+      reader.onload = async (e) => {
         const result = e.target?.result;
         if (typeof result !== "string") return;
+        const compressed = await compressImage(result, 512);
         const newItem: ClothingItem = {
           id: `u-${Math.random().toString(36).slice(2, 9)}`,
           name: file.name.replace(/\.[^.]+$/, ""),
           category: guessCategory(file.name),
           formality: 2,
-          img: result,
+          img: compressed,
         };
         setCloset((prev) => [newItem, ...prev]);
       };
@@ -224,20 +247,20 @@ export default function HomePage() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    // Neo-brutalist card background
+    // Neo-brutalist 9:16 vertical card background (1080x1920)
     ctx.fillStyle = "#F6F3EC";
-    ctx.fillRect(0, 0, 1080, 1350);
+    ctx.fillRect(0, 0, 1080, 1920);
 
     // Hard offset shadow (rounded)
     ctx.fillStyle = "#141413";
     ctx.beginPath();
-    ctx.roundRect(58, 58, 980, 1250, 36);
+    ctx.roundRect(58, 58, 980, 1820, 40);
     ctx.fill();
 
     // Main white neo-brutalist card (rounded)
     ctx.fillStyle = "#FFFFFF";
     ctx.beginPath();
-    ctx.roundRect(42, 42, 980, 1250, 36);
+    ctx.roundRect(42, 42, 980, 1820, 40);
     ctx.fill();
     ctx.strokeStyle = "#141413";
     ctx.lineWidth = 6;
@@ -943,7 +966,7 @@ export default function HomePage() {
         )}
       </section>
 
-      <canvas ref={canvasRef} width={1080} height={1350} className="hidden" />
+      <canvas ref={canvasRef} width={1080} height={1920} className="hidden" />
 
       <footer className="mt-auto border-t-2 border-[#141413] bg-white/80 backdrop-blur-md py-6 px-6">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-sm">
