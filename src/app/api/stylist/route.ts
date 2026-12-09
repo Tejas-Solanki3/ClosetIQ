@@ -135,7 +135,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const apiKey = process.env.MISTRAL_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return NextResponse.json({ error: "API key not configured" }, { status: 500 });
     }
@@ -167,12 +167,11 @@ Return ONLY valid JSON:
   "explanation": "Natural, friendly explanation + quick styling tip."
 }`;
 
-    const contentParts: Array<
-      | { type: "text"; text: string }
-      | { type: "image_url"; image_url: { url: string } }
+    const parts: Array<
+      | { text: string }
+      | { inlineData: { mimeType: string; data: string } }
     > = [
       {
-        type: "text",
         text: `Occasion: "${occasion}"${
           previousOutfit ? `\nPrevious outfit: ${JSON.stringify(previousOutfit)}` : ""
         }${refineNote ? `\nFollow-up / Refinement: "${refineNote}"` : ""}\n\nWardrobe items:`,
@@ -180,34 +179,34 @@ Return ONLY valid JSON:
     ];
 
     for (const item of closet.slice(0, 8)) {
-      contentParts.push({
-        type: "text",
+      parts.push({
         text: `Item id: "${item.id}", filename: "${item.name}"`,
       });
       if (item.img && item.img.startsWith("data:image/")) {
-        contentParts.push({
-          type: "image_url",
-          image_url: { url: item.img },
-        });
+        const match = item.img.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+        if (match) {
+          parts.push({
+            inlineData: { mimeType: match[1], data: match[2] },
+          });
+        }
       }
     }
 
-    const res = await fetch("https://api.mistral.ai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: "pixtral-12b-2409",
-        temperature: 0.25,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: contentParts },
-        ],
-      }),
-    });
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: "user", parts }],
+          generationConfig: {
+            temperature: 0.25,
+            responseMimeType: "application/json",
+          },
+        }),
+      }
+    );
 
     if (!res.ok) {
       return NextResponse.json(
@@ -217,7 +216,7 @@ Return ONLY valid JSON:
     }
 
     const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content;
+    const content = data?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!content) {
       return NextResponse.json({ error: "Empty response from stylist." }, { status: 502 });
     }
