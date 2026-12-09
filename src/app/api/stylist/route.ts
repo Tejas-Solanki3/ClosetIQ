@@ -207,8 +207,24 @@ Return ONLY valid JSON:
       return NextResponse.json({ error: "Empty response from stylist." }, { status: 502 });
     }
 
-    const jsonMatch = content.match(/\{[\s\S]*\}/);
-    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : content);
+    const cleaned = content.replace(/```json\s*/gi, "").replace(/```\s*/g, "").trim();
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    let parsed: {
+      refused?: boolean;
+      message?: string;
+      classified?: ClassifiedItem[];
+      title?: string;
+      selectedIds?: string[];
+      explanation?: string;
+    };
+    try {
+      parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+    } catch {
+      return NextResponse.json(
+        { error: "Stylist returned an unexpected format. Please try again." },
+        { status: 502 }
+      );
+    }
     if (parsed.refused) {
       return NextResponse.json(parsed, { status: 200 });
     }
