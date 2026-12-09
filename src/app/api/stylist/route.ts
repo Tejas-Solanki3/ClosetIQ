@@ -186,7 +186,6 @@ Return ONLY valid JSON:
       body: JSON.stringify({
         model: "openai/gpt-oss-120b",
         temperature: 0.25,
-        response_format: { type: "json_object" },
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userMessage },
@@ -208,7 +207,8 @@ Return ONLY valid JSON:
       return NextResponse.json({ error: "Empty response from stylist." }, { status: 502 });
     }
 
-    const parsed = JSON.parse(content);
+    const jsonMatch = content.match(/\{[\s\S]*\}/);
+    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : content);
     if (parsed.refused) {
       return NextResponse.json(parsed, { status: 200 });
     }
