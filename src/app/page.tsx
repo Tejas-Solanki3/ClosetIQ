@@ -40,10 +40,10 @@ export default function HomePage() {
   const [loadPct, setLoadPct] = useState<number>(0);
   const [isLoaded, setIsLoaded] = useState<boolean>(false);
   const [closet, setCloset] = useState<ClothingItem[]>([]);
-  const [occasion, setOccasion] = useState<string>("College day, smart casual");
+  const [occasion, setOccasion] = useState<string>("");
   const [outfits, setOutfits] = useState<OutfitLook[]>([]);
-  const [customTitle, setCustomTitle] = useState<string>("Editorial Effortless");
-  const [shuffleSeed, setShuffleSeed] = useState<number>(0);
+  const [customTitle, setCustomTitle] = useState<string>("");
+  const [cardRatio, setCardRatio] = useState<"9:16" | "4:5">("9:16");
   const [refineText, setRefineText] = useState<string>("");
   const [activeRefine, setActiveRefine] = useState<string>("");
   const [isStyling, setIsStyling] = useState<boolean>(false);
@@ -73,13 +73,10 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    if (closet.length >= 2) {
-      const generated = generateOutfitCombinations(closet, occasion, shuffleSeed, activeRefine);
-      setOutfits(generated.slice(0, 1));
-    } else {
+    if (closet.length < 2) {
       setOutfits([]);
     }
-  }, [closet, occasion, shuffleSeed, activeRefine]);
+  }, [closet.length]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -158,21 +155,33 @@ export default function HomePage() {
     setGuardrailMsg("");
     const refineToUse = typeof overrideRefine === "string" ? overrideRefine : activeRefine;
 
+    const previousOutfit = outfits[0]
+      ? {
+          title: outfits[0].title,
+          items: outfits[0].pieces.map((p) => ({
+            id: p.item.id,
+            category: p.label,
+            name: p.item.name,
+          })),
+        }
+      : null;
+
     try {
       const res = await fetch("/api/stylist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           closet: closet.map(({ id, name, img }) => ({ id, name, img })),
-          occasion,
+          occasion: occasion.trim() || "Casual outing",
           refineNote: refineToUse,
+          previousOutfit,
         }),
       });
       const data = await res.json();
 
-      if (data.refused) {
-        setGuardrailMsg(data.message);
-        showToast("Fashion-only guardrail triggered");
+      if (data.refused || data.insufficient || data.error) {
+        setGuardrailMsg(data.message || data.error);
+        showToast(data.refused ? "Fashion-only guardrail" : "Check wardrobe items");
         setIsStyling(false);
         return;
       }
@@ -180,13 +189,7 @@ export default function HomePage() {
       const rawItems: Array<{ id: string; label: string }> = Array.isArray(data.items)
         ? data.items
         : [];
-      const seenIds = new Set<string>();
       const selectedPieces = rawItems
-        .filter((entry) => {
-          if (!entry?.id || seenIds.has(entry.id)) return false;
-          seenIds.add(entry.id);
-          return true;
-        })
         .map((entry) => {
           const found = closet.find((c) => c.id === entry.id);
           if (!found) return null;
@@ -197,30 +200,27 @@ export default function HomePage() {
         })
         .filter(Boolean) as Array<{ label: ClothingCategory; item: ClothingItem }>;
 
-      if (!data.fallback && selectedPieces.length >= 2) {
+      if (selectedPieces.length >= 2) {
         const aiOutfit: OutfitLook = {
           id: 1,
           title: data.title || "Curated Fit",
-          score: typeof data.score === "number" ? data.score : 97,
-          occasion,
+          score: 0,
+          occasion: occasion.trim() || "Casual outing",
           pieces: selectedPieces,
           explanation: data.explanation || "",
           tags: ["Curated"],
         };
         setOutfits([aiOutfit]);
-        setCustomTitle(aiOutfit.title);
+        setCustomTitle("");
         document.getElementById("results")?.scrollIntoView({ behavior: "smooth" });
         showToast("Outfit generated");
         setIsStyling(false);
         return;
       }
     } catch {
-      // Fall back to local engine
+      setGuardrailMsg("Could not reach the stylist service. Please try again.");
     }
 
-    setShuffleSeed((s) => s + 1);
-    document.getElementById("results")?.scrollIntoView({ behavior: "smooth" });
-    showToast("Generated your best outfit");
     setIsStyling(false);
   };
 
@@ -247,20 +247,24 @@ export default function HomePage() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    // Neo-brutalist 9:16 vertical card background (1080x1920)
+    const cardH = cardRatio === "9:16" ? 1920 : 1350;
+    canvas.width = 1080;
+    canvas.height = cardH;
+
+    // Neo-brutalist card background
     ctx.fillStyle = "#F6F3EC";
-    ctx.fillRect(0, 0, 1080, 1920);
+    ctx.fillRect(0, 0, 1080, cardH);
 
     // Hard offset shadow (rounded)
     ctx.fillStyle = "#141413";
     ctx.beginPath();
-    ctx.roundRect(58, 58, 980, 1820, 40);
+    ctx.roundRect(58, 58, 980, cardH - 100, 40);
     ctx.fill();
 
     // Main white neo-brutalist card (rounded)
     ctx.fillStyle = "#FFFFFF";
     ctx.beginPath();
-    ctx.roundRect(42, 42, 980, 1820, 40);
+    ctx.roundRect(42, 42, 980, cardH - 100, 40);
     ctx.fill();
     ctx.strokeStyle = "#141413";
     ctx.lineWidth = 6;
@@ -502,9 +506,8 @@ export default function HomePage() {
                 type="button"
                 onClick={() => {
                   setCloset(SAMPLE_CLOSET);
-                  setShuffleSeed((s) => s + 1);
-                  document.getElementById("results")?.scrollIntoView({ behavior: "smooth" });
-                  showToast("Loaded sample closet & generated your outfit");
+                  document.getElementById("studio")?.scrollIntoView({ behavior: "smooth" });
+                  showToast("Loaded sample closet — click Generate Best Outfit!");
                 }}
                 className="bg-white/80 backdrop-blur-md border-2 border-[#141413] text-[#141413] font-semibold px-6 py-3 rounded-full text-sm hover:bg-[#F2C94C] transition-colors cursor-pointer"
               >
@@ -801,10 +804,7 @@ export default function HomePage() {
 
           <button
             type="button"
-            onClick={() => {
-              setShuffleSeed((s) => s + 1);
-              showToast("Generated alternative combinations");
-            }}
+            onClick={() => handleGenerate("Give me a different outfit combination")}
             className="bg-white border-2 border-[#141413] text-xs font-bold uppercase tracking-wider px-5 py-2.5 rounded-full hover:bg-[#F2C94C] transition-colors cursor-pointer"
           >
             Explore Alternatives ↻
@@ -861,9 +861,20 @@ export default function HomePage() {
                     <span className="inline-flex items-center gap-1.5 bg-[#F2C94C] border border-[#141413] text-[#141413] text-xs font-bold uppercase px-3 py-1 rounded-full">
                       Look 0{outfit.id}
                     </span>
-                    <span className="text-xs font-bold uppercase tracking-wider text-[#141413]">
-                      {outfit.score}% Match
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {(["9:16", "4:5"] as const).map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setCardRatio(r)}
+                          className={`text-[11px] font-bold px-2.5 py-1 rounded-full border border-[#141413] cursor-pointer ${
+                            cardRatio === r ? "bg-[#F2C94C]" : "bg-white"
+                          }`}
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <input

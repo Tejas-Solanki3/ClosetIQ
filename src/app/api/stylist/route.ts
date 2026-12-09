@@ -1,4 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { retrieveFashionContext } from "@/lib/ragRetriever";
+
+export type StructuredCategory =
+  | "TOPWEAR"
+  | "BOTTOMWEAR"
+  | "FOOTWEAR"
+  | "OUTERWEAR"
+  | "ACCESSORIES";
 
 interface ClosetItemInput {
   id: string;
@@ -6,8 +14,107 @@ interface ClosetItemInput {
   img?: string;
 }
 
+interface ClassifiedItem {
+  id: string;
+  category: StructuredCategory;
+  subcategory: string;
+  colour: string;
+  style: string;
+}
+
 const OFF_TOPIC_REGEX =
   /\b(code|python|javascript|typescript|react|sql|html|css|algorithm|math|calculus|equation|politics|election|president|recipe|cook|homework|essay|crypto|bitcoin|stock)\b/i;
+
+function normalizeCategory(raw: string): StructuredCategory {
+  const c = (raw || "").toUpperCase();
+  if (c.includes("BOTTOM") || c.includes("JEAN") || c.includes("JOGGER") || c.includes("TROUSER")) {
+    return "BOTTOMWEAR";
+  }
+  if (c.includes("FOOT") || c.includes("SHOE") || c.includes("SNEAKER") || c.includes("LOAFER")) {
+    return "FOOTWEAR";
+  }
+  if (c.includes("OUTER") || c.includes("JACKET") || c.includes("COAT")) {
+    return "OUTERWEAR";
+  }
+  if (c.includes("ACCESS")) {
+    return "ACCESSORIES";
+  }
+  return "TOPWEAR";
+}
+
+function validateAndRepairOutfit(
+  classified: ClassifiedItem[],
+  selectedIds: string[],
+  closetIds: Set<string>,
+  refineNote: string
+): { valid: boolean; items: ClassifiedItem[]; missingCategory?: string } {
+  const lowerRefine = refineNote.toLowerCase();
+  const excludeJoggers = /don'?t use joggers|no joggers|without joggers/.test(lowerRefine);
+  const excludeJeans = /don'?t use jeans|no jeans|without jeans/.test(lowerRefine);
+  const excludeOuterwear = /no layers|don'?t use layers|without jacket|no jacket/.test(lowerRefine);
+
+  const isExcluded = (item: ClassifiedItem) => {
+    const sub = item.subcategory.toLowerCase();
+    if (excludeJoggers && sub.includes("jogger")) return true;
+    if (excludeJeans && sub.includes("jean")) return true;
+    if (excludeOuterwear && item.category === "OUTERWEAR") return true;
+    return false;
+  };
+
+  const available = classified.filter((c) => closetIds.has(c.id) && !isExcluded(c));
+  const byId = new Map(available.map((c) => [c.id, c]));
+
+  const picked: ClassifiedItem[] = [];
+  const usedIds = new Set<string>();
+  let hasTop = false;
+  let hasBottom = false;
+  let hasFootwear = false;
+
+  for (const id of selectedIds) {
+    if (usedIds.has(id)) continue;
+    const item = byId.get(id);
+    if (!item) continue;
+    if (item.category === "TOPWEAR" && hasTop) continue;
+    if (item.category === "BOTTOMWEAR" && hasBottom) continue;
+    if (item.category === "FOOTWEAR" && hasFootwear) continue;
+
+    picked.push(item);
+    usedIds.add(id);
+    if (item.category === "TOPWEAR") hasTop = true;
+    if (item.category === "BOTTOMWEAR") hasBottom = true;
+    if (item.category === "FOOTWEAR") hasFootwear = true;
+  }
+
+  // Repair if missing primary topwear or bottomwear
+  if (!hasTop) {
+    const fallbackTop = available.find((c) => c.category === "TOPWEAR" && !usedIds.has(c.id));
+    if (fallbackTop) {
+      picked.unshift(fallbackTop);
+      usedIds.add(fallbackTop.id);
+      hasTop = true;
+    }
+  }
+  if (!hasBottom) {
+    const fallbackBottom = available.find((c) => c.category === "BOTTOMWEAR" && !usedIds.has(c.id));
+    if (fallbackBottom) {
+      picked.push(fallbackBottom);
+      usedIds.add(fallbackBottom.id);
+      hasBottom = true;
+    }
+  }
+
+  if (!hasTop && !hasBottom) {
+    return { valid: false, items: [], missingCategory: "TOPWEAR and BOTTOMWEAR" };
+  }
+  if (!hasTop) {
+    return { valid: false, items: [], missingCategory: "TOPWEAR (t-shirt, shirt, or sweatshirt)" };
+  }
+  if (!hasBottom) {
+    return { valid: false, items: [], missingCategory: "BOTTOMWEAR (jeans, joggers, or trousers)" };
+  }
+
+  return { valid: true, items: picked };
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -15,6 +122,7 @@ export async function POST(req: NextRequest) {
     const closet: ClosetItemInput[] = Array.isArray(body.closet) ? body.closet : [];
     const occasion: string = typeof body.occasion === "string" ? body.occasion : "Casual outing";
     const refineNote: string = typeof body.refineNote === "string" ? body.refineNote : "";
+    const previousOutfit = body.previousOutfit || null;
 
     if (OFF_TOPIC_REGEX.test(occasion) || OFF_TOPIC_REGEX.test(refineNote)) {
       return NextResponse.json(
@@ -29,30 +137,34 @@ export async function POST(req: NextRequest) {
 
     const apiKey = process.env.MISTRAL_API_KEY;
     if (!apiKey) {
-      return NextResponse.json({ fallback: true }, { status: 200 });
+      return NextResponse.json({ error: "API key not configured" }, { status: 500 });
     }
 
+    const ragSnippet = retrieveFashionContext(occasion, refineNote);
+
     const systemPrompt = `You are ClosetIQ, a personal fashion stylist.
+${ragSnippet}
+
 STRICT GUARDRAIL:
 - ONLY answer fashion, outfit, wardrobe, styling, and occasion questions.
 - For anything else, return ONLY: {"refused": true, "message": "I'm ClosetIQ, your personal fashion stylist! I can only help with outfit styling, wardrobe choices, and fashion advice."}
 
 TASK:
-1. Look at each uploaded clothing image and classify it accurately: Top/Jacket, Bottom (Jeans/Joggers/Trousers), Shoes, or Accessory.
+1. Classify EVERY uploaded clothing image into: TOPWEAR, BOTTOMWEAR, FOOTWEAR, OUTERWEAR, or ACCESSORIES, with subcategory (e.g. jeans, joggers, sweatshirt, sneakers, jacket) and colour.
 2. Pick the SINGLE BEST outfit for the occasion:
-   - Pick 1 Top/Jacket + 1 Bottom (+ Shoes/Accessory if uploaded).
-   - NEVER pair two bottoms together (e.g. joggers + jeans), NEVER pair two tops/jackets together, and NEVER pick the same id twice.
-3. Write "explanation" in natural, friendly English (like ChatGPT/Gemini). Answer any user question in "Refinement" directly and add a quick Gen-Z styling tip.
+   - Exactly 1 TOPWEAR + exactly 1 BOTTOMWEAR + 0 or 1 FOOTWEAR + optional OUTERWEAR/ACCESSORIES.
+   - NEVER pick two BOTTOMWEAR items together (e.g. joggers + jeans), NEVER pick two TOPWEAR items together, NEVER pick the same id twice.
+3. Write "explanation" in natural, friendly English (like ChatGPT/Gemini). No robotic buzzwords ("Engineered for", "Clean proportion play", "Disciplined palette"). If the user asked a follow-up question in "Refinement", answer it directly.
+
 Return ONLY valid JSON:
 {
   "refused": false,
-  "title": "Short 2-3 word outfit name",
-  "score": 96,
-  "items": [
-    { "id": "top_id", "label": "Top" },
-    { "id": "bottom_id", "label": "Bottom" }
+  "classified": [
+    { "id": "item_id", "category": "TOPWEAR", "subcategory": "sweatshirt", "colour": "blue", "style": "casual" }
   ],
-  "explanation": "Direct, natural answer + quick styling tip."
+  "title": "Short 2-3 word outfit name",
+  "selectedIds": ["top_id", "bottom_id"],
+  "explanation": "Natural, friendly explanation + quick styling tip."
 }`;
 
     const contentParts: Array<
@@ -61,7 +173,9 @@ Return ONLY valid JSON:
     > = [
       {
         type: "text",
-        text: `Occasion: "${occasion}"${refineNote ? `\nRefinement: "${refineNote}"` : ""}\n\nHere are the closet items:`,
+        text: `Occasion: "${occasion}"${
+          previousOutfit ? `\nPrevious outfit: ${JSON.stringify(previousOutfit)}` : ""
+        }${refineNote ? `\nFollow-up / Refinement: "${refineNote}"` : ""}\n\nWardrobe items:`,
       },
     ];
 
@@ -86,7 +200,7 @@ Return ONLY valid JSON:
       },
       body: JSON.stringify({
         model: "pixtral-12b-2409",
-        temperature: 0.3,
+        temperature: 0.25,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: systemPrompt },
@@ -96,18 +210,64 @@ Return ONLY valid JSON:
     });
 
     if (!res.ok) {
-      return NextResponse.json({ fallback: true }, { status: 200 });
+      return NextResponse.json(
+        { error: "Stylist service temporarily unavailable. Please try again." },
+        { status: 502 }
+      );
     }
 
     const data = await res.json();
     const content = data?.choices?.[0]?.message?.content;
     if (!content) {
-      return NextResponse.json({ fallback: true }, { status: 200 });
+      return NextResponse.json({ error: "Empty response from stylist." }, { status: 502 });
     }
 
     const parsed = JSON.parse(content);
-    return NextResponse.json(parsed, { status: 200 });
+    if (parsed.refused) {
+      return NextResponse.json(parsed, { status: 200 });
+    }
+
+    const closetIds = new Set(closet.map((c) => c.id));
+    const classified: ClassifiedItem[] = Array.isArray(parsed.classified)
+      ? parsed.classified.map((c: ClassifiedItem) => ({
+          id: c.id,
+          category: normalizeCategory(c.category),
+          subcategory: c.subcategory || "garment",
+          colour: c.colour || "",
+          style: c.style || "",
+        }))
+      : [];
+
+    const selectedIds: string[] = Array.isArray(parsed.selectedIds) ? parsed.selectedIds : [];
+    const validation = validateAndRepairOutfit(classified, selectedIds, closetIds, refineNote);
+
+    if (!validation.valid) {
+      return NextResponse.json(
+        {
+          insufficient: true,
+          message: `You're missing ${validation.missingCategory} in your uploaded wardrobe. Upload at least one to complete the outfit!`,
+        },
+        { status: 200 }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        refused: false,
+        title: parsed.title || "Curated Fit",
+        items: validation.items.map((i) => ({
+          id: i.id,
+          label: i.category,
+          subcategory: i.subcategory,
+        })),
+        explanation: parsed.explanation || "",
+      },
+      { status: 200 }
+    );
   } catch {
-    return NextResponse.json({ fallback: true }, { status: 200 });
+    return NextResponse.json(
+      { error: "Failed to process wardrobe. Please try again." },
+      { status: 500 }
+    );
   }
 }
