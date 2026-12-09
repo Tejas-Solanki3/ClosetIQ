@@ -95,7 +95,9 @@ function validateAndRepairOutfit(
     }
   }
   if (!hasBottom) {
-    const fallbackBottom = available.find((c) => c.category === "BOTTOMWEAR" && !usedIds.has(c.id));
+    const fallbackBottom =
+      available.find((c) => c.category === "BOTTOMWEAR" && !usedIds.has(c.id)) ||
+      available.find((c) => !usedIds.has(c.id));
     if (fallbackBottom) {
       picked.push(fallbackBottom);
       usedIds.add(fallbackBottom.id);
@@ -103,14 +105,8 @@ function validateAndRepairOutfit(
     }
   }
 
-  if (!hasTop && !hasBottom) {
-    return { valid: false, items: [], missingCategory: "TOPWEAR and BOTTOMWEAR" };
-  }
-  if (!hasTop) {
-    return { valid: false, items: [], missingCategory: "TOPWEAR (t-shirt, shirt, or sweatshirt)" };
-  }
-  if (!hasBottom) {
-    return { valid: false, items: [], missingCategory: "BOTTOMWEAR (jeans, joggers, or trousers)" };
+  if (picked.length < 2) {
+    return { valid: false, items: [], missingCategory: "at least 2 distinct items" };
   }
 
   return { valid: true, items: picked };
