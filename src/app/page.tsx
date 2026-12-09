@@ -53,7 +53,8 @@ export default function HomePage() {
   const [toast, setToast] = useState<string>("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const outfitCheckInputRef = useRef<HTMLInputElement>(null);
+  const outfitCheckUploadRef = useRef<HTMLInputElement>(null);
+  const outfitCheckCameraRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -361,11 +362,18 @@ export default function HomePage() {
       // Fallback if sticker images fail to load
     }
 
-    const link = document.createElement("a");
-    link.download = `ClosetIQ-Look-0${outfit.id}.png`;
-    link.href = canvas.toDataURL("image/png");
-    link.click();
-    showToast(`Downloaded Look 0${outfit.id} card`);
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `ClosetIQ-Look-0${outfit.id}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`Downloaded Look 0${outfit.id} card`);
+    }, "image/png");
   };
 
   const shareOutfit = (outfit: OutfitLook) => {
@@ -868,24 +876,40 @@ export default function HomePage() {
                     </p>
                   )}
 
-                  {/* Outfit Check Selfie Upload */}
+                  {/* Outfit Check Photo: Upload OR Take Photo */}
                   <div className="mt-4 pt-4 border-t-2 border-[#141413]/10">
                     <input
-                      ref={outfitCheckInputRef}
+                      ref={outfitCheckUploadRef}
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      onChange={(e) => handleOutfitCheckFile(e.target.files)}
+                    />
+                    <input
+                      ref={outfitCheckCameraRef}
                       type="file"
                       accept="image/*"
                       capture="user"
                       hidden
                       onChange={(e) => handleOutfitCheckFile(e.target.files)}
                     />
-                    <div className="flex items-center justify-between gap-3">
-                      <button
-                        type="button"
-                        onClick={() => outfitCheckInputRef.current?.click()}
-                        className="text-xs font-bold uppercase tracking-wider bg-[#F2C94C] border-2 border-[#141413] px-4 py-2 rounded-xl hover:bg-[#f7d872] transition-colors cursor-pointer"
-                      >
-                        {outfitCheckImg ? "Change Outfit Check Photo" : "Add Outfit Check Photo"}
-                      </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => outfitCheckUploadRef.current?.click()}
+                          className="text-xs font-bold uppercase tracking-wider bg-[#F2C94C] border-2 border-[#141413] px-3.5 py-2 rounded-xl hover:bg-[#f7d872] transition-colors cursor-pointer"
+                        >
+                          Upload Outfit Check
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => outfitCheckCameraRef.current?.click()}
+                          className="text-xs font-bold uppercase tracking-wider bg-white border-2 border-[#141413] px-3.5 py-2 rounded-xl hover:bg-[#F6F3EC] transition-colors cursor-pointer"
+                        >
+                          Take Photo
+                        </button>
+                      </div>
                       {outfitCheckImg && (
                         <img
                           src={outfitCheckImg}
@@ -920,6 +944,32 @@ export default function HomePage() {
       </section>
 
       <canvas ref={canvasRef} width={1080} height={1350} className="hidden" />
+
+      <footer className="mt-auto border-t-2 border-[#141413] bg-white/80 backdrop-blur-md py-6 px-6">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-sm">
+          <span className="font-semibold text-[#141413]">
+            Made by <span className="font-[family-name:var(--font-display)] tracking-wide uppercase">Tejas Solanki</span>
+          </span>
+          <div className="flex items-center gap-4">
+            <a
+              href="https://www.linkedin.com/in/tejas-solanki2006/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-bold uppercase tracking-wider bg-[#F2C94C] border-2 border-[#141413] px-4 py-2 rounded-full hover:bg-[#f7d872] transition-colors"
+            >
+              LinkedIn
+            </a>
+            <a
+              href="https://www.instagram.com/_tejas.3/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-bold uppercase tracking-wider bg-white border-2 border-[#141413] px-4 py-2 rounded-full hover:bg-[#FCE7F3] transition-colors"
+            >
+              Instagram
+            </a>
+          </div>
+        </div>
+      </footer>
 
       {toast && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-white/85 backdrop-blur-md text-[#141413] border-2 border-[#141413] font-bold text-xs uppercase tracking-wider px-5 py-2.5 rounded-full shadow-xl">

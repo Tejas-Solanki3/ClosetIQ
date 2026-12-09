@@ -43,7 +43,7 @@ TASK:
 2. Select the SINGLE BEST outfit combination for the occasion:
    - You MUST pick 1 Top/Jacket AND 1 Bottom (NEVER pick two jackets/tops together, and NEVER pick two bottoms together).
    - NEVER pick the same id twice.
-3. If the user asked a styling/layering question in "Refinement", answer it directly and concisely in "explanation" (1-2 crisp sentences).
+3. If the user asked a styling/layering question in "Refinement", answer it directly in "explanation" using simple, everyday English and a fun Gen-Z styling tip (no heavy fashion buzzwords like "engineered", "silhouette", or "disciplined palette").
 Return ONLY valid JSON:
 {
   "refused": false,
