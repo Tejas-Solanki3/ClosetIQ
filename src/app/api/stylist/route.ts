@@ -167,30 +167,14 @@ Return ONLY valid JSON:
   "explanation": "Natural, friendly explanation + quick styling tip."
 }`;
 
-    const contentParts: Array<
-      | { type: "text"; text: string }
-      | { type: "image_url"; image_url: { url: string } }
-    > = [
-      {
-        type: "text",
-        text: `Occasion: "${occasion}"${
-          previousOutfit ? `\nPrevious outfit: ${JSON.stringify(previousOutfit)}` : ""
-        }${refineNote ? `\nFollow-up / Refinement: "${refineNote}"` : ""}\n\nWardrobe items:`,
-      },
-    ];
+    const itemDescriptions = closet
+      .slice(0, 8)
+      .map((item) => `- id: "${item.id}", name: "${item.name}"`)
+      .join("\n");
 
-    for (const item of closet.slice(0, 5)) {
-      contentParts.push({
-        type: "text",
-        text: `Item id: "${item.id}", filename: "${item.name}"`,
-      });
-      if (item.img && item.img.startsWith("data:image/")) {
-        contentParts.push({
-          type: "image_url",
-          image_url: { url: item.img },
-        });
-      }
-    }
+    const userMessage = `Occasion: "${occasion}"${
+      previousOutfit ? `\nPrevious outfit: ${JSON.stringify(previousOutfit)}` : ""
+    }${refineNote ? `\nFollow-up / Refinement: "${refineNote}"` : ""}\n\nWardrobe items:\n${itemDescriptions}`;
 
     const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
@@ -199,12 +183,12 @@ Return ONLY valid JSON:
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: "meta-llama/llama-4-scout-17b-16e-instruct",
+        model: "openai/gpt-oss-120b",
         temperature: 0.25,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: systemPrompt },
-          { role: "user", content: contentParts },
+          { role: "user", content: userMessage },
         ],
       }),
     });
