@@ -181,6 +181,7 @@ Return ONLY valid JSON:
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
+        "User-Agent": "ClosetIQ/1.0",
       },
       body: JSON.stringify({
         model: "openai/gpt-oss-120b",
@@ -194,8 +195,9 @@ Return ONLY valid JSON:
     });
 
     if (!res.ok) {
+      const errText = await res.text().catch(() => "");
       return NextResponse.json(
-        { error: "Stylist service temporarily unavailable. Please try again." },
+        { error: `Stylist service error (${res.status}): ${errText.slice(0, 140)}` },
         { status: 502 }
       );
     }
